@@ -1,213 +1,171 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   View,
   FlatList,
   TextInput,
-  TouchableOpacity,
   ActivityIndicator,
-  Image,
   StyleSheet,
   RefreshControl,
-  ScrollView,Pressable, Text
+  Pressable,
+  Text,
 } from "react-native";
 import ListItemRow from "../components/ListItemRow";
 import SkeletonLoader from "../components/SkeletonLoader";
-import DisclaimerBanner from "../components/DisclaimerBanner";
-import SectionHeader from "../components/SectionHeader";
-import { formatDate } from "../utils";
-import { fetchNews } from "../api/client";
-import type { NewsItem } from "../types";
+import OfflineNotice from "../components/OfflineNotice";
+import { fetchNewsPage } from "../api/client";
 import type { Route } from "../types";
 import { theme } from "../styles/theme";
 
 interface NewsListScreenProps {
-  news: NewsItem[];
   onNavigate: (route: Route) => void;
 }
 
-export default function NewsListScreen({
-  // news: staticNews,
-  onNavigate,
-}: NewsListScreenProps) {
-  const [news, setNews] = useState<NewsItem[]>();
-  const [filteredNews, setFilteredNews] = useState<NewsItem[]>();
-  const [searchText, setSearchText] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+// Tin trong danh sách (dữ liệu từ API gốc vcc.gov.vn, chuyên mục Bán hàng đa cấp)
+interface NewsRow {
+  id: string;
+  title: string;
+  date?: string;
+  summary?: string;
+  files_url?: string;
+}
+
+export default function NewsListScreen({ onNavigate }: NewsListScreenProps) {
+  const [news, setNews] = useState<NewsRow[]>([]);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isSearching, setIsSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [offlineDate, setOfflineDate] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState("");
 
-  // Fetch news from API on mount
-  useEffect(() => {
-    loadNews();
-  }, []);
-
-  // Filter news when search text changes
-  useEffect(() => {
-    if (searchText.trim() === "") {
-      setFilteredNews(news);
-    } else {
-      const searchLower = searchText.toLowerCase();
-      const filtered = news?.filter(
-        (item) =>
-          item.title.toLowerCase().includes(searchLower) ||
-          item.summary.toLowerCase().includes(searchLower)
-      );
-      setFilteredNews(filtered);
-    }
-  }, [searchText, news]);
-
-  const loadNews = async () => {
+  const loadPage = useCallback(async (nextPage: number, refresh = false) => {
     setIsLoading(true);
+    setError(null);
     try {
-      const fetchedNews = await fetchNews();
-      if (fetchedNews && fetchedNews?.length > 0) {
-        // Merge fetched news with static news, prioritizing fetched data
-        const mergedNews = [...fetchedNews];
-        // Remove duplicates based on title
-        const uniqueNews = Array.from(
-          new Map(mergedNews.map((item) => [item.title, item])).values()
-        );
-        setNews(uniqueNews);
-        setFilteredNews(uniqueNews);
-      } else {
-        // Fall back to static news if API fails
-        // setNews(staticNews);
-        // setFilteredNews(staticNews);
-      }
-    } catch (error) {
-      console.error("Error loading news:", error);
-      // Use static news as fallback
-      // setNews(staticNews);
-      // setFilteredNews(staticNews);
+      const result = await fetchNewsPage(nextPage, { refresh });
+      setNews((prev) => {
+        const base = nextPage === 1 ? [] : prev;
+        const ids = new Set(base.map((n) => n.id));
+        return base.concat(result.items.filter((n: NewsRow) => !ids.has(n.id)));
+      });
+      setPage(nextPage);
+      setHasMore(result.hasMore);
+      setOfflineDate(result.offlineDate);
+    } catch (e) {
+      console.log("Error loading news:", e);
+      setError("Không tải được tin tức. Vui lòng kiểm tra kết nối mạng.");
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    loadPage(1);
+  }, [loadPage]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
-    try {
-      await loadNews();
-    } finally {
-      setIsRefreshing(false);
+    await loadPage(1, true);
+    setIsRefreshing(false);
+  };
+
+  const keyword = searchText.trim().toLowerCase();
+
+  const handleLoadMore = () => {
+    // Khi đang tìm kiếm thì chỉ lọc trong các tin đã tải
+    if (!isLoading && hasMore && !keyword && news.length > 0) {
+      loadPage(page + 1);
     }
   };
 
-  const handleSearchToggle = () => {
-    if (isSearching) {
-      setSearchText("");
-    }
-    setIsSearching(!isSearching);
-  };
+  const visibleNews = keyword
+    ? news.filter(
+        (n) =>
+          (n.title || "").toLowerCase().includes(keyword) ||
+          (n.summary || "").toLowerCase().includes(keyword)
+      )
+    : news;
 
   const renderHeader = () => (
-    <View style={styles.headerContainer}>
-      {isSearching ? (
+    <>
+      <View style={styles.listHeader}>
+        <Pressable style={styles.backBtn} onPress={() => onNavigate({ name: "home" })}>
+          <Text style={styles.listHeaderTitle}>←</Text>
+        </Pressable>
+        <Text style={styles.listHeaderTitle}>Tin tức</Text>
+        <Text style={{ color: theme.colors.primary }}>X</Text>
+      </View>
+      <View style={styles.headerContainer}>
         <View style={styles.searchInputContainer}>
           <TextInput
             style={styles.searchInput}
-            placeholder="Tìm kiếm tin tức..."
+            placeholder="Tìm trong các tin đã tải..."
             placeholderTextColor={theme.colors.muted}
             value={searchText}
             onChangeText={setSearchText}
-            autoFocus
           />
-          <TouchableOpacity
-            onPress={handleSearchToggle}
-            style={styles.closeSearchBtn}
-          >
-            <View style={styles.closeSearchIcon}>✕</View>
-          </TouchableOpacity>
+          {searchText ? (
+            <Pressable style={styles.closeSearchBtn} onPress={() => setSearchText("")}>
+              <Text style={styles.closeSearchIcon}>✕</Text>
+            </Pressable>
+          ) : null}
         </View>
-      ) : (
-        <View style={styles.headerTitleContainer}>
-          <SectionHeader title="Tin tức" />
-          <TouchableOpacity
-            onPress={handleSearchToggle}
-            style={styles.searchBtn}
-          >
-            <View style={styles.searchIcon}>🔍</View>
-          </TouchableOpacity>
-        </View>
-      )}
-    </View>
+      </View>
+      <OfflineNotice date={offlineDate} />
+    </>
   );
 
-  const renderEmptyState = () => (
-    <View style={styles.emptyContainer}>
-      <View style={styles.emptyText}>Không tìm thấy tin tức</View>
-    </View>
-  );
-
-  const renderLoadingState = () => (
-    <View style={styles.centerContainer}>
-      <ActivityIndicator
-        size="large"
-        color={theme.colors.primary}
-        animating={isLoading}
-      />
-    </View>
-  );
-
-  if (isLoading && news?.length === 0) {
+  if (news.length === 0 && (isLoading || error)) {
     return (
       <View style={{ flex: 1 }}>
-        <ScrollView
-          style={{ flex: 1 }}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefreshing}
-              onRefresh={handleRefresh}
-              tintColor={theme.colors.primary}
-            />
-          }
-        >
-          <View style={styles.headerContainer}>
-            <View style={styles.headerTitleContainer}>
-              <SectionHeader title="Tin tức" />
-            </View>
-          </View>
+        {renderHeader()}
+        {isLoading ? (
           <SkeletonLoader count={8} />
-        </ScrollView>
+        ) : (
+          <View style={styles.emptyContainer}>
+            <Text style={styles.emptyText}>{error}</Text>
+            <Pressable style={styles.retryButton} onPress={() => loadPage(1, true)}>
+              <Text style={styles.retryText}>Thử lại</Text>
+            </Pressable>
+          </View>
+        )}
       </View>
     );
   }
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={styles.listHeader}>
-        <Pressable
-            style={styles.backBtn}
-            onPress={() => onNavigate({ name: 'home' })}
-        >
-          <Text style={styles.listHeaderTitle}>←</Text>
-        </Pressable>
-        <Text style={styles.listHeaderTitle}>Tin tức</Text>
-        <Text style={{ color: theme.colors.primary }}>X</Text>
-      </View>
+      {renderHeader()}
       <FlatList
-        data={filteredNews}
+        data={visibleNews}
         keyExtractor={(item) => item.id}
-        // ListHeaderComponent={renderHeader}
         renderItem={({ item }) => (
           <ListItemRow
             title={item.title}
-            subtitle={formatDate(item.modify)}
+            subtitle={item.date}
             imageUrl={item.files_url}
-            onPress={() =>
-              onNavigate({ name: "news-detail", params: { id: item.id } })
-            }
+            onPress={() => onNavigate({ name: "news-detail", params: { id: item.id } })}
           />
         )}
-        ListEmptyComponent={renderEmptyState}
-        ListFooterComponent={isLoading && news && news.length > 0 ? () => (
-          <View style={styles.footerLoadingContainer}>
-            <ActivityIndicator
-              size="small"
-              color={theme.colors.primary}
-            />
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Text style={styles.emptyText}>Không tìm thấy tin tức</Text>
           </View>
-        ) : null}
+        }
+        ListFooterComponent={
+          isLoading && news.length > 0 ? (
+            <View style={styles.footerLoadingContainer}>
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+            </View>
+          ) : error ? (
+            <Pressable style={styles.footerLoadingContainer} onPress={handleLoadMore}>
+              <Text style={styles.emptyText}>Không tải được thêm tin. Chạm để thử lại.</Text>
+            </Pressable>
+          ) : null
+        }
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.3}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
@@ -215,15 +173,21 @@ export default function NewsListScreen({
             tintColor={theme.colors.primary}
           />
         }
-        contentContainerStyle={
-          filteredNews?.length === 0 ? styles.emptyListContainer : undefined
-        }
+        contentContainerStyle={visibleNews.length === 0 ? styles.emptyListContainer : undefined}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  retryButton: {
+    marginTop: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: theme.colors.primary,
+  },
+  retryText: { color: "white", fontWeight: "600" },
   headerContainer: {
     paddingHorizontal: 16,
     paddingVertical: 12,

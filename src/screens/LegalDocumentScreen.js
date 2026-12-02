@@ -18,13 +18,13 @@ import SearchPanel from '../components/SearchPanel';
 import { stripHtmlTags, searchInDocuments, formatContentForShare } from '../utils/htmlParser';
 
 // Import JSON data
-import nghiDinh40 from '../json/nghiDinh40.json';
-import nghiDinh141 from '../json/nghiDinh141.json';
-import thongTu10 from '../json/thongTu10.json';
+import nghiDinh137 from '../json/nghiDinh137.json';
+import luat19 from '../json/luat19.json';
+import thongTu27 from '../json/thongTu27.json';
 import BackButton from "@/src/components/BackButton";
 
 export default function LegalDocumentModule({ onNavigate}) {
-  const documents = [nghiDinh40, nghiDinh141, thongTu10];
+  const documents = [nghiDinh137, luat19, thongTu27];
 
   // Screen states
   const [currentScreen, setCurrentScreen] = useState('list'); // 'list' | 'reader' | 'question'

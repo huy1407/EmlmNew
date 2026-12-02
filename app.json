@@ -2,7 +2,7 @@
   "expo": {
     "name": "eMLM",
     "slug": "EmlmNew",
-    "version": "1.0.2",
+    "version": "1.0.4",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "emlm",
@@ -10,9 +10,10 @@
     "newArchEnabled": true,
     "ios": {
       "image": "latest",
-      "buildNumber": "3",
+      "buildNumber": "12",
       "supportsTablet": true,
       "bundleIdentifier": "com.org.emlmplus",
+      "appleTeamId": "B8T4TRWH8J",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }

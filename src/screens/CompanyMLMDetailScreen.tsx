@@ -8,18 +8,27 @@ import {
   Image,
   ActivityIndicator,
   Pressable,
-  TextInput,
-  Alert,
+  Linking,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import DisclaimerBanner from "../components/DisclaimerBanner";
-import { getCompanyDetail, getCompanyHoSo, getCompanyAgency, getCompanyOwner, getCompanyComplaints, submitComplaint } from "../api/client";
-import type { CompanyMLM } from "../types";
+import {
+  getCompanyDetail,
+  getCompanyHoSo,
+  getCompanyAgency,
+  getCompanyRepresentative,
+  getCompanyOwner,
+  getOfflineDate,
+  companyWebUrl,
+  VCC_COMPLAINT_URL,
+} from "../api/client";
+import OfflineNotice from "../components/OfflineNotice";
+import type { CompanyMLM, Route } from "../types";
 import { theme } from "../styles/theme";
 
 interface CompanyMLMDetailScreenProps {
   company: CompanyMLM | undefined;
-  onBack?: () => void;
+  onNavigate: (route: Route) => void;
 }
 
 interface CompanyDetailData {
@@ -28,7 +37,7 @@ interface CompanyDetailData {
 
 export default function CompanyMLMDetailScreen({
   company,
-  onBack,
+                                                 onNavigate,
 }: CompanyMLMDetailScreenProps) {
   const [detailData, setDetailData] = useState<CompanyDetailData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -40,13 +49,9 @@ export default function CompanyMLMDetailScreen({
   const [agencyLoading, setAgencyLoading] = useState(false);
   const [ownerData, setOwnerData] = useState<any[]>([]);
   const [ownerLoading, setOwnerLoading] = useState(false);
-  const [complaintData, setComplaintData] = useState<any[]>([]);
-  const [complaintLoading, setComplaintLoading] = useState(false);
-  const [complaintFormName, setComplaintFormName] = useState("");
-  const [complaintFormEmail, setComplaintFormEmail] = useState("");
-  const [complaintFormContent, setComplaintFormContent] = useState("");
-  const [complaintSubmitting, setComplaintSubmitting] = useState(false);
-  const [complaintSubmitError, setComplaintSubmitError] = useState<string | null>(null);
+  const [representativeData, setRepresentativeData] = useState<any[]>([]);
+  const [representativeLoading, setRepresentativeLoading] = useState(false);
+  const [offlineDate, setOfflineDate] = useState<string | null>(null);
 
   useEffect(() => {
     if (company?.id) {
@@ -59,11 +64,11 @@ export default function CompanyMLMDetailScreen({
       setIsLoading(true);
       setError(null);
       const data = await getCompanyDetail(companyId);
-      console.log("[v0] Company detail data:", data);
       setDetailData(data);
+      setOfflineDate(getOfflineDate(data));
     } catch (err) {
       console.error("[v0] Error loading company detail:", err);
-      setError("Không thể tải chi tiết doanh nghiệp");
+      setError("Không thể tải chi tiết doanh nghiệp. Vui lòng kiểm tra kết nối mạng.");
     } finally {
       setIsLoading(false);
     }
@@ -111,52 +116,22 @@ export default function CompanyMLMDetailScreen({
     }
   };
 
-  const loadCompanyComplaints = async (companyId: string) => {
+  const loadCompanyRepresentative = async (companyId: string) => {
     try {
-      setComplaintLoading(true);
-      const data = await getCompanyComplaints(companyId);
-      console.log("[v0] Company Complaints data:", data);
-      setComplaintData(Array.isArray(data) ? data : []);
+      setRepresentativeLoading(true);
+      const data = await getCompanyRepresentative(companyId);
+      setRepresentativeData(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error("[v0] Error loading company Complaints:", err);
-      setComplaintData([]);
+      console.error("Error loading company representative:", err);
+      setRepresentativeData([]);
     } finally {
-      setComplaintLoading(false);
+      setRepresentativeLoading(false);
     }
   };
 
-  const handleSubmitComplaint = async () => {
-    // Validate form
-    if (!complaintFormName.trim()) {
-      Alert.alert("Lỗi", "Vui lòng nhập tên của bạn");
-      return;
-    }
-    if (!complaintFormEmail.trim() || !complaintFormEmail.includes("@")) {
-      Alert.alert("Lỗi", "Vui lòng nhập email hợp lệ");
-      return;
-    }
-    if (!complaintFormContent.trim()) {
-      Alert.alert("Lỗi", "Vui lòng nhập nội dung khiếu nại");
-      return;
-    }
-
-    try {
-      setComplaintSubmitting(true);
-      setComplaintSubmitError(null);
-      await submitComplaint(company?.id || "", complaintFormName, complaintFormEmail, complaintFormContent);
-
-      // Success - show alert and clear form
-      Alert.alert("Thành công", "Khiếu nại của bạn đã được gửi. Cảm ơn bạn đã phản hồi!");
-      setComplaintFormName("");
-      setComplaintFormEmail("");
-      setComplaintFormContent("");
-    } catch (err) {
-      console.error("[v0] Error submitting complaint:", err);
-      const errorMsg = err instanceof Error ? err.message : "Không thể gửi khiếu nại. Vui lòng thử lại.";
-      setComplaintSubmitError(errorMsg);
-      Alert.alert("Lỗi", errorMsg);
-    } finally {
-      setComplaintSubmitting(false);
+  const openLink = (url?: string) => {
+    if (url) {
+      Linking.openURL(url).catch((err) => console.log("openURL error", url, err));
     }
   };
 
@@ -178,7 +153,6 @@ export default function CompanyMLMDetailScreen({
     { id: "nguoiDaiDien", title: "Thông tin người đại diện" },
     { id: "chuSoHuu", title: "Thông tin chủ sở hữu" },
     { id: "khieuNai", title: "Khiếu nại" },
-    { id: "danhGia", title: "Đánh giá doanh nghiệp" },
   ];
 
   const renderCommonProfileContent = () => {
@@ -316,6 +290,92 @@ export default function CompanyMLMDetailScreen({
 
     return (
       <View>
+        {hoSoData.map((item, index) => (
+          <View key={"hoso-" + index}>
+            {(index === 0 || hoSoData[index - 1].category_name !== item.category_name) && (
+              <Text style={styles.fileGroupTitle}>{item.category_name || "Hồ sơ"}</Text>
+            )}
+            <Pressable
+              style={styles.fileItem}
+              disabled={!item.files}
+              onPress={() => openLink(item.files)}
+            >
+              <Ionicons
+                name={item.files ? "document-text-outline" : "document-outline"}
+                size={20}
+                color={item.files ? theme.colors.primary : theme.colors.muted}
+                style={styles.fileIcon}
+              />
+              <View style={styles.fileText}>
+                <Text style={[styles.fileName, item.files ? styles.fileLink : null]}>
+                  {item.ten || "Tệp hồ sơ"}
+                </Text>
+                {item.ngaygui ? <Text style={styles.fileMeta}>Ngày gửi: {item.ngaygui}</Text> : null}
+              </View>
+            </Pressable>
+          </View>
+        ))}
+      </View>
+    );
+  };
+
+  const renderRepresentativeContent = () => {
+    if (representativeLoading) {
+      return (
+        <View style={styles.loadingContent}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+        </View>
+      );
+    }
+
+    if (!representativeData || representativeData.length === 0) {
+      return (
+        <Text style={styles.placeholderText}>
+          Không có thông tin người đại diện
+        </Text>
+      );
+    }
+
+    return (
+      <View>
+        {representativeData.map((item, index) => (
+          <View key={"rep-" + index} style={styles.agencyItem}>
+            <Text style={styles.agencyCategoryName}>{item.ten || "Người đại diện"}</Text>
+            <View style={styles.agencyRow}>
+              <View style={styles.agencyColumn}>
+                <Text style={styles.agencyLabel}>Chức vụ</Text>
+                <Text style={styles.agencyValue}>{item.chucvu || "N/A"}</Text>
+              </View>
+              <View style={styles.agencyColumn}>
+                <Text style={styles.agencyLabel}>Tỉnh thành</Text>
+                <Text style={styles.agencyValue}>{item.tinhthanh_name || "N/A"}</Text>
+              </View>
+            </View>
+            <View style={styles.agencyDivider} />
+            <View style={styles.agencyRow}>
+              <View style={styles.agencyColumn}>
+                <Text style={styles.agencyLabel}>CMND/ Hộ chiếu/ MSDN</Text>
+                <Text style={styles.agencyValue}>{item.cmnd || "N/A"}</Text>
+              </View>
+              <View style={styles.agencyColumn}>
+                <Text style={styles.agencyLabel}>Điện thoại</Text>
+                <Text style={styles.agencyValue}>{item.dienthoai || "N/A"}</Text>
+              </View>
+            </View>
+            <View style={styles.agencyDivider} />
+            <View style={styles.agencyRow}>
+              <View style={styles.agencyColumn}>
+                <Text style={styles.agencyLabel}>Email</Text>
+                <Text style={styles.agencyValue}>{item.email || "N/A"}</Text>
+              </View>
+              <View style={styles.agencyColumn}>
+                <Text style={styles.agencyLabel}>Địa chỉ</Text>
+                <Text style={styles.agencyValue}>{item.diachi || "N/A"}</Text>
+              </View>
+            </View>
+            {index < representativeData.length - 1 && <View style={styles.itemSeparator} />}
+          </View>
+        ))}
       </View>
     );
   };
@@ -411,7 +471,13 @@ export default function CompanyMLMDetailScreen({
         {ownerData.map((item, index) => (
           <View key={`owner-${index}`} style={styles.ownerItem}>
             {/* Owner Type Header */}
-            <Text style={styles.ownerCategoryName}>{item.loai || item.type || "Loại chủ sở hữu"}</Text>
+            <Text style={styles.ownerCategoryName}>
+              {item.loai === "canhan"
+                ? "Chủ sở hữu cá nhân/Đại diện pháp luật"
+                : item.loai
+                ? "Chủ sở hữu pháp nhân"
+                : "Chủ sở hữu"}
+            </Text>
 
             {/* Name and Birth Date */}
             <View style={styles.ownerRow}>
@@ -474,79 +540,15 @@ export default function CompanyMLMDetailScreen({
   const renderComplaintContent = () => {
     return (
       <View style={styles.complaintForm}>
-        {/* Form Title */}
-        <Text style={styles.complaintFormTitle}>Gửi khiếu nại về doanh nghiệp này</Text>
+        <Text style={styles.complaintFormTitle}>Phản ánh, khiếu nại về doanh nghiệp</Text>
         <Text style={styles.complaintFormDescription}>
-          Vui lòng điền đầy đủ thông tin của bạn để gửi khiếu nại
+          Phản ánh, khiếu nại về hoạt động bán hàng đa cấp được tiếp nhận trên cổng thông tin của
+          Ủy ban Cạnh tranh Quốc gia. Vui lòng ghi rõ tên doanh nghiệp:{" "}
+          {detailData?.ten || company?.ten}.
         </Text>
-
-        {/* Error Message */}
-        {complaintSubmitError && (
-          <View style={styles.errorBanner}>
-            <Text style={styles.errorText}>{complaintSubmitError}</Text>
-          </View>
-        )}
-
-        {/* Name Input */}
-        <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>Họ tên *</Text>
-          <TextInput
-            style={styles.formInput}
-            placeholder="Nhập tên của bạn"
-            value={complaintFormName}
-            onChangeText={setComplaintFormName}
-            editable={!complaintSubmitting}
-            placeholderTextColor={theme.colors.muted}
-          />
-        </View>
-
-        {/* Email Input */}
-        <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>Email *</Text>
-          <TextInput
-            style={styles.formInput}
-            placeholder="Nhập email của bạn"
-            value={complaintFormEmail}
-            onChangeText={setComplaintFormEmail}
-            keyboardType="email-address"
-            editable={!complaintSubmitting}
-            placeholderTextColor={theme.colors.muted}
-          />
-        </View>
-
-        {/* Content Input */}
-        <View style={styles.formGroup}>
-          <Text style={styles.formLabel}>Nội dung khiếu nại *</Text>
-          <TextInput
-            style={[styles.formInput, styles.formTextArea]}
-            placeholder="Mô tả chi tiết khiếu nại của bạn..."
-            value={complaintFormContent}
-            onChangeText={setComplaintFormContent}
-            multiline
-            numberOfLines={5}
-            editable={!complaintSubmitting}
-            placeholderTextColor={theme.colors.muted}
-            textAlignVertical="top"
-          />
-        </View>
-
-        {/* Submit Button */}
-        <Pressable
-          style={[styles.submitButton, complaintSubmitting && styles.submitButtonDisabled]}
-          onPress={handleSubmitComplaint}
-          disabled={complaintSubmitting}
-        >
-          {complaintSubmitting ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <Text style={styles.submitButtonText}>Gửi khiếu nại</Text>
-          )}
+        <Pressable style={styles.submitButton} onPress={() => openLink(VCC_COMPLAINT_URL)}>
+          <Text style={styles.submitButtonText}>Gửi phản ánh trên vcc.gov.vn</Text>
         </Pressable>
-
-        {/* Help Text */}
-        <Text style={styles.helpText}>
-          Các trường được đánh dấu * là bắt buộc. Khiếu nại của bạn sẽ được xem xét trong vòng 7 ngày làm việc.
-        </Text>
       </View>
     );
   };
@@ -567,7 +569,7 @@ export default function CompanyMLMDetailScreen({
       <View style={styles.listHeader}>
         <Pressable
             style={styles.backBtn}
-            onPress={onBack}
+            onPress={()=>onNavigate({ name: "company-list" })}
         >
           <Text style={styles.listHeaderTitle}>←</Text>
         </Pressable>
@@ -627,11 +629,20 @@ export default function CompanyMLMDetailScreen({
             {/* Status Badge */}
             <View style={styles.statusBadge}>
               <View style={styles.statusDot} />
-              <Text style={styles.statusText}>Đang hoạt động</Text>
+              <Text style={styles.statusText}>
+                {detailData?.option || company.option || "Đang cập nhật"}
+              </Text>
             </View>
           </View>
         </View>
       </View>
+
+      <OfflineNotice date={offlineDate} />
+      {offlineDate && company?.id ? (
+        <Pressable onPress={() => openLink(companyWebUrl(company.id))}>
+          <Text style={styles.webLink}>Xem thông tin mới nhất trên bhdc.vcc.gov.vn</Text>
+        </Pressable>
+      ) : null}
 
       {/* Expandable Sections */}
       <View style={styles.sectionsContainer}>
@@ -658,9 +669,8 @@ export default function CompanyMLMDetailScreen({
                   loadCompanyOwner(company.id);
                 }
 
-                // Clear form when opening complaint section
-                if (newSection === "khieuNai") {
-                  setComplaintSubmitError(null);
+                if (newSection === "nguoiDaiDien" && company?.id && representativeData.length === 0) {
+                  loadCompanyRepresentative(company.id);
                 }
               }}
             >
@@ -706,11 +716,9 @@ export default function CompanyMLMDetailScreen({
               </View>
             )}
 
-            {expandedSection === section.id && section.id !== "hoSoChung" && section.id !== "hoSoCapNhat" && section.id !== "truSoChiNhanh" && section.id !== "chuSoHuu" && section.id !== "khieuNai" && (
+            {expandedSection === section.id && section.id === "nguoiDaiDien" && (
               <View style={styles.sectionContent}>
-                <Text style={styles.placeholderText}>
-                  Thông tin sẽ được cập nhật
-                </Text>
+                {renderRepresentativeContent()}
               </View>
             )}
           </View>
@@ -721,6 +729,31 @@ export default function CompanyMLMDetailScreen({
 }
 
 const styles = StyleSheet.create({
+  fileGroupTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: theme.colors.primary,
+    marginTop: 12,
+    marginBottom: 4,
+  },
+  fileItem: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: "#EEF0F4",
+  },
+  fileIcon: { marginRight: 8, marginTop: 1 },
+  fileText: { flex: 1 },
+  fileName: { fontSize: 14, color: "#1F2937" },
+  fileLink: { color: theme.colors.primary, textDecorationLine: "underline" },
+  fileMeta: { fontSize: 12, color: theme.colors.muted, marginTop: 2 },
+  webLink: {
+    textAlign: "center",
+    color: theme.colors.primary,
+    textDecorationLine: "underline",
+    marginBottom: 8,
+  },
   container: {
     flex: 1,
     backgroundColor: theme.colors.background,

@@ -40,7 +40,6 @@ export default function CompanyListScreen({
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.id}
-        ListHeaderComponent={<SectionHeader title="Doanh nghiệp" />}
         renderItem={({ item }) => (
           <ListItemRow
             title={item.name}

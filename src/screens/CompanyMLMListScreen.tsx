@@ -14,7 +14,8 @@ import CompanyMLMItem from "../components/CompanyMLMItem";
 import SkeletonLoader from "../components/SkeletonLoader";
 import DisclaimerBanner from "../components/DisclaimerBanner";
 import SectionHeader from "../components/SectionHeader";
-import { getListCompany } from "../api/client";
+import { getListCompany, getOfflineDate } from "../api/client";
+import OfflineNotice from "../components/OfflineNotice";
 import type { CompanyMLM, Route } from "../types";
 import { theme } from "../styles/theme";
 
@@ -31,6 +32,7 @@ export default function CompanyMLMListScreen({
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [offlineDate, setOfflineDate] = useState<string | null>(null);
 
   useEffect(() => {
     loadCompanies();
@@ -50,9 +52,10 @@ export default function CompanyMLMListScreen({
       // Data from API comes with fields: ten, sodangkydoanhnghiep, sodangkyhoatdong
 
       setCompanies(data);
+      setOfflineDate(getOfflineDate(data));
     } catch (err) {
       console.error("[v0] Error loading companies:", err);
-      setError("Không thể tải danh sách doanh nghiệp");
+      setError("Không thể tải danh sách doanh nghiệp. Vui lòng kiểm tra kết nối mạng.");
     } finally {
       setIsLoading(false);
     }
@@ -107,6 +110,7 @@ export default function CompanyMLMListScreen({
           placeholderTextColor={theme.colors.muted}
         />
       </View>
+      <OfflineNotice date={offlineDate} />
     </>
   );
 
@@ -155,6 +159,9 @@ export default function CompanyMLMListScreen({
               style={styles.errorIcon}
             />
             <Text style={styles.errorText}>{error}</Text>
+            <Pressable style={styles.retryButton} onPress={loadCompanies}>
+              <Text style={styles.retryText}>Thử lại</Text>
+            </Pressable>
           </View>
         </ScrollView>
       </View>
@@ -163,10 +170,10 @@ export default function CompanyMLMListScreen({
 
   return (
     <View style={styles.container}>
+      {renderHeader()}
       <FlatList
         data={filteredCompanies}
         keyExtractor={(item) => item.id}
-        ListHeaderComponent={renderHeader}
         renderItem={({ item }) => (
           <CompanyMLMItem
             item={item}
@@ -219,6 +226,14 @@ export default function CompanyMLMListScreen({
 }
 
 const styles = StyleSheet.create({
+  retryButton: {
+    marginTop: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: theme.colors.primary,
+  },
+  retryText: { color: "white", fontWeight: "600" },
   container: {
     flex: 1,
     backgroundColor: theme.colors.background,

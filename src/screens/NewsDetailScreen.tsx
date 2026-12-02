@@ -14,28 +14,29 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import DisclaimerBanner from "../components/DisclaimerBanner";
 import { formatDate, shareWithDisclaimer } from "../utils";
-import { getNewsDetail } from "../api/client";
+import { getNewsDetail, getOfflineDate } from "../api/client";
+import OfflineNotice from "../components/OfflineNotice";
 import type { NewsItem } from "../types";
 import { theme } from "../styles/theme";
 import RenderHTML from "react-native-render-html";
-var DomParser = require('react-native-html-parser').DOMParser
 interface NewsDetailScreenProps {
-  item: NewsItem | undefined;
-  onBack: () => void;
+  id: string;
+  onBack?: () => void;
   onViewDetail?: () => void;
 }
 
 export default function NewsDetailScreen({ id, onViewDetail }: NewsDetailScreenProps) {
-  const [newsDetail, setNewsDetail] = useState<NewsItem | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [newsDetail, setNewsDetail] = useState<any | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [offlineDate, setOfflineDate] = useState<string | null>(null);
 
   useEffect(() => {
     onViewDetail?.();
 
-    // If we have the item ID but not full content, fetch the details
-    console.log(id)
-    if (id ) {
+    if (id) {
       loadNewsDetail(id);
+    } else {
+      setIsLoading(false);
     }
   }, [id, onViewDetail]);
 
@@ -45,6 +46,7 @@ export default function NewsDetailScreen({ id, onViewDetail }: NewsDetailScreenP
       const detail = await getNewsDetail(id);
       if (detail) {
         setNewsDetail(detail);
+        setOfflineDate(getOfflineDate(detail));
       }
     } catch (error) {
       console.error("Error loading news detail:", error);
@@ -57,7 +59,18 @@ export default function NewsDetailScreen({ id, onViewDetail }: NewsDetailScreenP
     return (
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         <View style={styles.loadingContainer}>
-          <Text style={styles.loadingText}>Không tìm thấy tin tức</Text>
+          {isLoading ? (
+            <ActivityIndicator size="large" color={theme.colors.primary} />
+          ) : (
+            <>
+              <Text style={styles.loadingText}>
+                Không tải được tin tức. Vui lòng kiểm tra kết nối mạng.
+              </Text>
+              <Pressable style={styles.retryButton} onPress={() => loadNewsDetail(id)}>
+                <Text style={styles.retryText}>Thử lại</Text>
+              </Pressable>
+            </>
+          )}
         </View>
       </ScrollView>
     );
@@ -84,12 +97,9 @@ export default function NewsDetailScreen({ id, onViewDetail }: NewsDetailScreenP
   };
 
   const displayImage = newsDetail.files_url || newsDetail.imageUrl;
-  const getEscapedContent = (content) => {
-    let doc = new DomParser().parseFromString(`<!DOCTYPE html><html><head></head><body>${content}</body></html>`,'text/html')
-    return doc.documentElement.textContent
-  }
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <OfflineNotice date={offlineDate} />
       {isLoading && (
         <View style={styles.loadingIndicator}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -101,21 +111,23 @@ export default function NewsDetailScreen({ id, onViewDetail }: NewsDetailScreenP
 
       {/* Meta Info - Category and Date */}
       <View style={styles.metaContainer}>
-        {newsDetail.category_ids && (
+        {!!(newsDetail.category || newsDetail.category_ids) && (
           <View style={styles.metaRow}>
             <Ionicons name="folder-outline" size={16} color={theme.colors.primary} />
-            <Text style={styles.metaText}>{newsDetail.category_ids}</Text>
+            <Text style={styles.metaText}>{newsDetail.category || newsDetail.category_ids}</Text>
           </View>
         )}
 
         <View style={styles.metaRow}>
           <Ionicons name="time-outline" size={16} color={theme.colors.primary} />
-          <Text style={styles.metaText}>{formatDate(newsDetail.modify || newsDetail.publishedAt)}</Text>
+          <Text style={styles.metaText}>
+            {newsDetail.date || formatDate(newsDetail.modify || newsDetail.publishedAt)}
+          </Text>
         </View>
       </View>
 
       {/* Image */}
-      {displayImage && (
+      {!!displayImage && (
         <Image
           source={{ uri: displayImage }}
           style={styles.detailImage}
@@ -129,11 +141,11 @@ export default function NewsDetailScreen({ id, onViewDetail }: NewsDetailScreenP
       {/*)}*/}
 
       {/* Content */}
-      {newsDetail.content && (
+      {!!newsDetail.content && (
         <>
           {/*<Text style={styles.contentLabel}>Nội dung:</Text>*/}
           <RenderHTML
-              source={{html:getEscapedContent(newsDetail.content)}}
+              source={{ html: newsDetail.content }}
               contentWidth={Dimensions.get("window").width - 20}
               baseStyle={{
                 fontSize: 18,
@@ -150,6 +162,14 @@ export default function NewsDetailScreen({ id, onViewDetail }: NewsDetailScreenP
 }
 
 const styles = StyleSheet.create({
+  retryButton: {
+    marginTop: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: theme.colors.primary,
+  },
+  retryText: { color: "white", fontWeight: "600" },
   container: {
     flex: 1,
     backgroundColor: theme.colors.background,

@@ -10,9 +10,9 @@ import type {
 } from "../types";
 
 // Import structured regulation data from JSON files
-import nghiDinh40Data from "../json/nghiDinh40.json";
-import nghiDinh141Data from "../json/nghiDinh141.json";
-import thongTu10Data from "../json/thongTu10.json";
+import nghiDinh137Data from "../json/nghiDinh137.json";
+import luat19Data from "../json/luat19.json";
+import thongTu27Data from "../json/thongTu27.json";
 
 // Import mockup company data
 import mockupData from "../json/mockup.json";
@@ -21,11 +21,14 @@ import mockupData from "../json/mockup.json";
  * Transform mockup.json company data to Company interface
  */
 function transformMockupCompanies(): Company[] {
-  if (!mockupData?.daCapCompanyList || !Array.isArray(mockupData.daCapCompanyList)) {
+  // mockup.json không còn daCapCompanyList: danh sách doanh nghiệp lấy từ API gốc
+  // (src/api/client.js). Giữ hàm để các màn dữ liệu mẫu không bị lỗi.
+  const legacy = (mockupData as any)?.daCapCompanyList;
+  if (!legacy || !Array.isArray(legacy)) {
     return [];
   }
 
-  return mockupData.daCapCompanyList
+  return legacy
     .slice(0, 20) // Limit to first 20 companies
     .map((company: any, index: number) => {
       const hoSoChung = company.HoSoChung || {};
@@ -82,7 +85,7 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
     title: "Pháp luật Việt Nam về kinh doanh đa cấp",
     category: "Pháp lý",
     content:
-      "Tại Việt Nam, kinh doanh đa cấp được điều chỉnh bởi Nghị định 40/2018/NĐ-CP. Doanh nghiệp kinh doanh đa cấp phải được cấp phép bởi Bộ Công Thương.\n\nNgười tham gia nên kiểm tra doanh nghiệp có trong danh sách được cấp phép hay không. Nội dung không thay thế tư vấn pháp lý chính thức.",
+      "Tại Việt Nam, kinh doanh đa cấp được điều chỉnh bởi Nghị định 137/2026/NĐ-CP (hiệu lực từ 01/7/2026). Doanh nghiệp bán hàng đa cấp phải được cấp giấy chứng nhận đăng ký hoạt động bán hàng đa cấp.\n\nNgười tham gia nên kiểm tra doanh nghiệp có trong danh sách được cấp phép hay không. Nội dung không thay thế tư vấn pháp lý chính thức.",
     updatedAt: "2025-01-13T08:00:00Z",
   },
   {
@@ -114,53 +117,33 @@ export const KNOWLEDGE_ARTICLES: KnowledgeArticle[] = [
 export const REGULATION_DOCS: RegulationDoc[] = [
   {
     id: "r1",
-    title: "Nghị định 40/2018 về kinh doanh đa cấp",
-    summary: "Quy định về điều kiện, thủ tục cấp phép và hoạt động kinh doanh đa cấp tại Việt Nam.",
-    content: "Nghị định 40/2018/NĐ-CP quy định chi tiết về điều kiện, thủ tục cấp phép, hoạt động, tạm dừng và dừng hoạt động kinh doanh bán hàng đa cấp.\n\nNội dung chính:\n- Doanh nghiệp muốn kinh doanh đa cấp phải được Bộ Công Thương cấp phép\n- Phải tuân thủ các quy định về hoa hồng, tuyên truyền\n- Người tham gia có quyền hủy hợp đồng trong 30 ngày\n- Không được hứa hẹn thu nhập không thực tế\n- Phải công bố công khai chính sách, quy chế\n\nNội dung này không thay thế tư vấn pháp lý chính thức.",
-    sourceUrl: "https://vanban.chinhphu.vn/?pageid=27160&docid=195801",
-    updatedAt: "2025-01-10T00:00:00Z",
-    shortName: "Nghị định 40/2018",
-    sections: (nghiDinh40Data as { list: RegulationSection[] }).list,
+    title: nghiDinh137Data.name,
+    summary: "Quy định về đăng ký, quản lý hoạt động bán hàng đa cấp, người tham gia, ký quỹ và trách nhiệm quản lý nhà nước. Hiệu lực từ 01/7/2026, thay thế Nghị định 40/2018/NĐ-CP.",
+    content: "Nghị định số 137/2026/NĐ-CP ngày 07/4/2026 của Chính phủ về quản lý hoạt động kinh doanh theo phương thức đa cấp, có hiệu lực từ ngày 01/7/2026.\n\nNội dung này không thay thế tư vấn pháp lý chính thức.",
+    sourceUrl: "https://bhdc.vcc.gov.vn/",
+    updatedAt: "2026-04-07T00:00:00Z",
+    shortName: nghiDinh137Data.shortName,
+    sections: (nghiDinh137Data as { list: RegulationSection[] }).list,
   },
   {
     id: "r2",
-    title: "Thông tư 07/2019 hướng dẫn Nghị định 40",
-    summary: "Hướng dẫn chi tiết thủ tục đăng ký, báo cáo hoạt động kinh doanh đa cấp.",
-    content: "Thông tư 07/2019/TT-BCT của Bộ Công Thương hướng dẫn chi tiết về thủ tục cấp phép, đăng ký, báo cáo hoạt động kinh doanh đa cấp.\n\nBao gồm:\n- Hồ sơ đề nghị cấp phép\n- Mẫu báo cáo hoạt động\n- Quy trình kiểm tra, xử lý vi phạm\n- Hướng dẫn tính toán hoa hồng\n- Yêu cầu công bố thông tin\n\nNội dung này không thay thế tư vấn pháp lý chính thức.",
-    sourceUrl: "https://vanban.chinhphu.vn/",
-    updatedAt: "2025-01-09T00:00:00Z",
+    title: luat19Data.name,
+    summary: "Quyền, nghĩa vụ của người tiêu dùng và trách nhiệm của tổ chức, cá nhân kinh doanh, bao gồm bán hàng đa cấp.",
+    content: "Luật Bảo vệ quyền lợi người tiêu dùng số 19/2023/QH15 được Quốc hội thông qua ngày 20/6/2023, có hiệu lực từ ngày 01/7/2024.\n\nNội dung này không thay thế tư vấn pháp lý chính thức.",
+    sourceUrl: "https://bhdc.vcc.gov.vn/",
+    updatedAt: "2023-06-20T00:00:00Z",
+    shortName: luat19Data.shortName,
+    sections: (luat19Data as { list: RegulationSection[] }).list,
   },
   {
     id: "r3",
-    title: "Luật Bảo vệ quyền lợi người tiêu dùng",
-    summary: "Các quyền cơ bản của người tiêu dùng khi mua hàng trực tiếp.",
-    content: "Luật Bảo vệ quyền lợi người tiêu dùng năm 2010 bảo vệ quyền lợi của người mua hàng, bao gồm cả hình thức bán hàng đa cấp.\n\nQuyền cơ bản:\n- Quyền được cung cấp thông tin đầy đủ, rõ ràng, trung thực về sản phẩm, dịch vụ\n- Quyền được lựa chọn sản phẩm, dịch vụ\n- Quyền được bảo vệ trong hợp đồng mua bán\n- Quyền khiếu nại, tố cáo\n- Quyền được bồi thường thiệt hại\n\nNội dung này không thay thế tư vấn pháp lý chính thức.",
-    sourceUrl: "https://vanban.chinhphu.vn/",
-    updatedAt: "2025-01-08T00:00:00Z",
-  },
-  {
-    id: "r4",
-    title: "Quy định về quảng cáo sản phẩm MLM",
-    summary: "Giới hạn và yêu cầu khi quảng cáo sản phẩm kinh doanh đa cấp.",
-    content: "Quy định về quảng cáo sản phẩm kinh doanh đa cấp nhằm bảo vệ người tiêu dùng:\n\nYêu cầu:\n- Quảng cáo phải trung thực, không gây hiểu lầm\n- Không được hứa hẹn thu nhập, lợi nhuận không thực tế\n- Không được khuyến khích tham gia bằng áp lực, lừa dối\n- Phải công bố đầy đủ điều kiện tham gia\n- Không được gây hiểu lầm về sản phẩm, dịch vụ\n\nCác hành vi vi phạm sẽ bị xử phạt hành chính.\n\nNội dung này không thay thế tư vấn pháp lý chính thức.",
-    sourceUrl: "https://vanban.chinhphu.vn/",
-    updatedAt: "2025-01-07T00:00:00Z",
-  },
-  {
-    id: "r5",
-    title: "Xử phạt hành chính vi phạm kinh doanh đa cấp",
-    summary: "Mức phạt đối với hành vi kinh doanh đa cấp không có giấy phép hoặc vi phạm quy định.",
-    content: "Mức phạt hành chính cho các vi phạm pháp luật về kinh doanh đa cấp:\n\nVi phạm nghiêm trọng:\n- Kinh doanh đa cấp không có giấy phép: Phạt từ 150 đến 200 triệu đồng\n- Vi phạm quy định về hoa hồng, tuyên truyền: Phạt từ 50 đến 100 triệu đồng\n- Che giấu thông tin, không báo cáo: Phạt từ 30 đến 50 triệu đồng\n\nCách khiếu nại:\n- Cơ quan quản lý: Bộ Công Thương, Cục Cạnh tranh\n- Liên hệ địa phương: Sở Công Thương, Chi cục Cạnh tranh\n\nNội dung này không thay thế tư vấn pháp lý chính thức.",
-    sourceUrl: "https://vanban.chinhphu.vn/",
-    updatedAt: "2025-01-06T00:00:00Z",
-  },
-  {
-    id: "r6",
-    title: "Danh sách doanh nghiệp được cấp phép",
-    summary: "Công bố danh sách doanh nghiệp kinh doanh đa cấp hợp pháp tại Việt Nam.",
-    content: "Danh sách doanh nghiệp được cấp phép kinh doanh đa cấp do Bộ Công Thương công bố và cập nhật định kỳ.\n\nThông tin danh sách:\n- Tên doanh nghiệp, địa chỉ, số điện thoại\n- Ngày cấp phép, ngày hết hiệu lực\n- Sản phẩm/dịch vụ kinh doanh\n- Số giấy phép\n\nCác bạn có thể tra cứu danh sách chính thức trên website:\n- Bộ Công Thương (moit.gov.vn)\n- Cục Cạnh tranh - Bảo vệ người tiêu dùng\n\nNếu tìm không thấy doanh nghiệp trong danh sách, đó có thể là dấu hiệu rủi ro.\n\nNội dung này không thay thế tư vấn pháp lý chính thức.",
-    sourceUrl: "https://www.moit.gov.vn/",
-    updatedAt: "2025-01-05T00:00:00Z",
+    title: thongTu27Data.name,
+    summary: "Phân cấp cho Ủy ban Cạnh tranh Quốc gia thực hiện một số nhiệm vụ, thủ tục hành chính về quản lý bán hàng đa cấp.",
+    content: "Thông tư số 27/2026/TT-BCT ngày 21/5/2026 của Bộ Công Thương, có hiệu lực từ ngày 01/7/2026.\n\nNội dung này không thay thế tư vấn pháp lý chính thức.",
+    sourceUrl: "https://bhdc.vcc.gov.vn/",
+    updatedAt: "2026-05-21T00:00:00Z",
+    shortName: thongTu27Data.shortName,
+    sections: (thongTu27Data as { list: RegulationSection[] }).list,
   },
 ];
 
@@ -348,7 +331,7 @@ export const QA_ITEMS: QAItem[] = [
     topic: "Contracts",
     question: "Hủy hợp đồng tham gia có được hoàn tiền không?",
     answer:
-      "Phụ thuộc điều khoản hợp đồng và chính sách công ty. Nghị định 40 có quy định về quyền của người tham gia. Cần đọc kỹ hợp đồng trước khi ký. Nội dung không thay thế tư vấn pháp lý chính thức.",
+      "Phụ thuộc điều khoản hợp đồng và chính sách công ty. Nghị định 137/2026/NĐ-CP có quy định về quyền của người tham gia, trong đó có quyền trả lại hàng hóa trong 30 ngày (Điều 47). Cần đọc kỹ hợp đồng trước khi ký. Nội dung không thay thế tư vấn pháp lý chính thức.",
     updatedAt: "2025-01-12T11:00:00Z",
   },
   {

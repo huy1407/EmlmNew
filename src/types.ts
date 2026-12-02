@@ -87,6 +87,8 @@ export interface CompanyMLM {
   ten: string; // Company name
   sodangkydoanhnghiep?: string; // Registration number
   sodangkyhoatdong?: string; // Business license number
+  diachi?: string; // Address
+  option?: string; // Status, e.g. "Đang hoạt động"
 }
 
 export type BookmarkType =

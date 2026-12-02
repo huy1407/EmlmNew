@@ -1,427 +1,197 @@
-import axios from "axios";
-import { API_BASE_URL, BASE_API_URL_VCCA } from "./config";
+// Lớp dữ liệu cho các màn Doanh nghiệp BHĐC và Tin tức.
+//
+// Thứ tự lấy dữ liệu:
+//   1. Gọi API gốc vcc.gov.vn (./vccService.js). Thành công -> lưu lại trên máy.
+//   2. Lỗi mạng / máy chủ lỗi -> dùng dữ liệu tải thành công gần nhất trên máy.
+//   3. Chưa từng tải được -> dùng bản chụp đóng gói trong app
+//      (src/json/vccSnapshot.json, tạo bằng `node scripts/update-vcc-snapshot.js`).
+// API gốc không truy cập được từ một số mạng ngoài Việt Nam, nên bước 2, 3
+// giúp app vẫn có nội dung (kể cả khi Apple duyệt app).
+//
+// Kết quả lấy từ bước 2, 3 có thuộc tính `offlineDate` (dd/mm/yyyy) để màn hình
+// hiện ghi chú "dữ liệu lưu ngày ...". Dùng getOfflineDate(result) để đọc.
 
-// VCCA API client for SOAP requests using axios
-const apiRootVCCA = {
-  get: (url, soapBody, options = {}) => {
-    return axios.get(url, {
-      data: soapBody,
-      headers: {
-        "Content-Type": "text/xml; charset=utf-8",
-        ...options.headers,
-      },
-      transformResponse: [(data) => data],
-    });
-  },
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as service from "./vccService";
+import SNAPSHOT from "../json/vccSnapshot.json";
+
+export {
+  VCC_COMPLAINT_URL,
+  BHDC_WEB_URL,
+  companyWebUrl,
+} from "./vccService";
+
+const CACHE_PREFIX = "vccCache:";
+const NEWS_DETAIL_INDEX_KEY = CACHE_PREFIX + "newsDetailIndex";
+const MAX_CACHED_NEWS_DETAILS = 60;
+export const NEWS_PAGE_SIZE = 15;
+
+const pad = (n) => (n < 10 ? "0" + n : "" + n);
+const formatTimestamp = (ms) => {
+  const d = new Date(ms);
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
 };
 
-async function request(path, options = {}) {
-  const url = API_BASE_URL + path;
-  const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    ...options,
-  });
+// Gắn ngày lưu vào kết quả (không ảnh hưởng khi sao chép/JSON)
+const markOffline = (value, offlineDate) => {
+  if (value && typeof value === "object") {
+    Object.defineProperty(value, "offlineDate", {
+      value: offlineDate,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return value;
+};
 
-  const text = await res.text();
-  let data = null;
+export const getOfflineDate = (value) =>
+  (value && typeof value === "object" && value.offlineDate) || null;
+
+const readCache = async (key) => {
   try {
-    data = text ? JSON.parse(text) : null;
+    const raw = await AsyncStorage.getItem(CACHE_PREFIX + key);
+    return raw ? JSON.parse(raw) : null;
   } catch (e) {
-    data = { raw: text };
+    return null;
   }
+};
 
-  if (!res.ok) {
-    const msg = data?.error || data?.message || `HTTP ${res.status}`;
-    throw new Error(msg);
+const writeCache = (key, data) =>
+  AsyncStorage.setItem(
+    CACHE_PREFIX + key,
+    JSON.stringify({ savedAt: Date.now(), data })
+  ).catch((e) => console.log("writeCache error", key, e));
+
+// Dữ liệu dự phòng: bản lưu trên máy, sau đó tới bản chụp trong app
+const offlineValue = async (key, snapshotValue) => {
+  const cached = await readCache(key);
+  if (cached && cached.data != null) {
+    return markOffline(cached.data, formatTimestamp(cached.savedAt));
   }
-  return data;
-}
-
-// Parse news item from response data
-function parseNewsItem(item, index = 0) {
-  return {
-    id: item.sId || item.id || `news-${index}`,
-    title: item.sTieuDe || item.tieu_de || item.title || "Untitled",
-    summary: item.sTomTat || item.tom_tat || item.summary || (item.sNoidung || item.content || "").substring(0, 150),
-    content: item.sNoidung || item.noi_dung || item.content || "",
-    sourceUrl: item.sLink || item.link || item.sourceUrl || undefined,
-    publishedAt: item.dNgayTao || item.ngay_tao || item.publishedAt || new Date().toISOString(),
-    imageUrl: item.sHinhDaiDien || item.hinh_dai_dien || item.sHinh || item.hinh || item.imageUrl || undefined,
-    modify: item.dNgayCapNhat || item.ngay_cap_nhat || item.modify || item.dNgayTao || item.ngay_tao || undefined,
-    category_ids: item.category_ids || item.danh_muc || item.category || undefined,
-    files_url: item.files_url || item.sHinhDaiDien || item.hinh_dai_dien || undefined,
-  };
-}
-
-export async function fetchCompanies() {
-  const data = await request("/companies");
-  return data.items || [];
-}
-
-export async function createCompany(payload) {
-  const data = await request("/companies", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  return data.item;
-}
-
-export async function deleteCompany(id) {
-  const data = await request(`/companies/${id}`, { method: "DELETE" });
-  return data;
-}
-
-export async function fetchCaseStudies() {
-  const data = await request("/case-studies");
-  return data.items || [];
-}
-
-/**
- * Fetch news list from VCCA SOAP API
- * @returns {Promise<Array>} Array of news items
- */
-export const xmlStringToList=(xml) =>{
-  // 1) Lấy nội dung bên trong thẻ <string ...>...</string>
-  // (dùng regex gọn nhẹ; nếu chạy trong browser có thể dùng DOMParser – xem bên dưới)
-  const match = xml.match(/<string\b[^>]*>([\s\S]*?)<\/string>/i);
-  if (!match) throw new Error("Không tìm thấy thẻ <string> trong XML.");
-  // Nội dung văn bản bên trong <string>...</string>
-  let inner = match[1].trim();
-
-  // 2) Nếu chưa phải là JSON array, bọc thêm [ ... ]
-  if (!inner.startsWith("[") || !inner.endsWith("]")) {
-    inner = `[${inner}]`;
+  if (snapshotValue != null) {
+    return markOffline(JSON.parse(JSON.stringify(snapshotValue)), SNAPSHOT.date);
   }
+  return null;
+};
 
-  // 3) Parse JSON -> trả về mảng object
-  return JSON.parse(inner);
-}
-export const getListNews = () =>
-  new Promise((resolve, reject) => {
-    const xmls = `<?xml version="1.0" encoding="utf-8"?>
-    <soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-    <soap:Body>
-        <VccaListTin1 xmlns="http://tempuri.org/" />
-      </soap:Body>
-    </soap:Envelope>`;
-    apiRootVCCA
-      .get(BASE_API_URL_VCCA + "/VccaListTin1", xmls, {
-        headers: {
-          SOAPAction: "http://tempuri.org/VccaListTin1",
-          "Content-Type": "text/xml; charset=utf-8",
-        },
-      })
-      .then((response) => {
-        const xmlText = response.data;
-        const formattedNews =xmlStringToList(response.data);
-        resolve(formattedNews);
-      })
-      .catch((error) => {
-        console.error("Error fetching news list:", error);
-        reject(error);
-      });
-  });
-
-/**
- * Fetch detailed news by ID from VCCA SOAP API
- * @param {string} sId - News ID
- * @returns {Promise<Object>} News item details
- */
-export const getNewsDetail = (sId) =>
-  new Promise((resolve, reject) => {
-    const xmls = `<?xml version="1.0" encoding="utf-8"?>
-    <soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-      <soap:Body>
-        <VccaTin xmlns="http://tempuri.org/">
-          <sId>${sId}</sId>
-        </VccaTin>
-      </soap:Body>
-    </soap:Envelope>`;
-
-    apiRootVCCA
-      .get(BASE_API_URL_VCCA + `/VccaTin?sId=${sId}`, xmls, {
-        headers: {
-          SOAPAction: "http://tempuri.org/VccaTin",
-          "Content-Type": "text/xml; charset=utf-8",
-        },
-      })
-      .then((response) => {
-        const xmlText = response.data;
-        const formattedNews =xmlStringToList(response.data)[0];
-        console.log(formattedNews)
-        resolve(formattedNews);
-      })
-      .catch((error) => {
-        console.error("Error fetching news detail:", error);
-        reject(error);
-      });
-  });
-
-/**
- * Fetch news list (wrapper for getListNews with error handling)
- * @returns {Promise<Array>} Array of news items, empty array on error
- */
-export async function fetchNews() {
+const withFallback = async (key, loader, snapshotValue) => {
   try {
-    const news = await getListNews();
-    return news || [];
+    const data = await loader();
+    writeCache(key, data);
+    return data;
   } catch (error) {
-    console.error("Error fetching news from VCCA API:", error);
-    return [];
+    console.log("API lỗi, dùng dữ liệu dự phòng:", key, error && error.message);
+    const fallback = await offlineValue(key, snapshotValue);
+    if (fallback != null) return fallback;
+    throw error;
   }
-}
+};
 
-/**
- * Fetch multi-level marketing companies from VCCA SOAP API
- * @returns {Promise<Array>} Array of MLM companies
- */
+const snap = (group, id) => (SNAPSHOT[group] ? SNAPSHOT[group][id] : undefined);
+
+// ---------------- Doanh nghiệp ----------------
+
 export const getListCompany = () =>
-  new Promise((resolve, reject) => {
-    let xmls = `<?xml version="1.0" encoding="utf-8"?>
-    <soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-    <soap:Body>
-        <VccaListDNBHDC xmlns="http://tempuri.org/" />
-    </soap:Body>
-    </soap:Envelope>`;
-    apiRootVCCA
-      .get(BASE_API_URL_VCCA + '/VccaListDNBHDC', xmls, {
-        headers: {
-          SOAPAction: 'http://tempuri.org/VccaListDNBHDC',
-          'Content-Type': 'text/xml; charset=utf-8',
-        },
-      })
-      .then(response => {
-        try {
-          const companies = xmlStringToList(response.data);
-          console.log("[v0] MLM companies fetched:", companies);
-          resolve(companies);
-        } catch (parseError) {
-          console.error("[v0] Error parsing MLM companies:", parseError);
-          reject(parseError);
-        }
-      })
-      .catch(error => {
-        console.error("[v0] Error fetching MLM companies:", error);
-        reject(error);
-      });
-  });
+  withFallback("companyList", service.getListCompany, SNAPSHOT.companies);
 
-/**
- * Fetch multi-level marketing company detail from VCCA SOAP API
- * @param {string} sId - Company ID
- * @returns {Promise} Company detail data
- */
-export const getCompanyDetail = (sId) =>
-  new Promise((resolve, reject) => {
-    let xmls = `<?xml version="1.0" encoding="utf-8"?>
-    <soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-    <soap:Body>
-    <VccaDNBHDCDetail xmlns="http://tempuri.org/">
-        <sId>${sId}</sId>
-    </VccaDNBHDCDetail>
-    </soap:Body>
-    </soap:Envelope>`;
-    apiRootVCCA
-      .get(BASE_API_URL_VCCA + '/VccaDNBHDCDetail?sId=' + sId, xmls, {
-        headers: {
-          SOAPAction: 'http://tempuri.org/VccaDNBHDCDetail',
-          'Content-Type': 'text/xml; charset=utf-8',
-        },
-      })
-      .then(response => {
-        try {
-          const detail = xmlStringToList(response.data)[0];
-          console.log("[v0] MLM company detail fetched:", detail);
-          resolve(detail);
-        } catch (parseError) {
-          console.error("[v0] Error parsing MLM company detail:", parseError);
-          reject(parseError);
-        }
-      })
-      .catch(error => {
-        console.error("[v0] Error fetching MLM company detail:", error);
-        reject(error);
-      });
-  });
+export const getCompanyDetail = (id) =>
+  withFallback("companyDetail:" + id, () => service.getCompanyDetail(id), snap("details", id));
 
-/**
- * Fetch company profile update history (Hồ sơ cập nhật) from VCCA SOAP API
- * @param {string} sId - Company ID
- * @returns {Promise<Array>} Array of profile update items
- */
-export const getCompanyHoSo = (sId) =>
-  new Promise((resolve, reject) => {
-    let xmls = `<?xml version="1.0" encoding="utf-8"?>
-    <soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-    <soap:Body>
-    <VccaDNBHDCHoSo xmlns="http://tempuri.org/">
-        <sId>${sId}</sId>
-    </VccaDNBHDCHoSo>
-    </soap:Body>
-    </soap:Envelope>`;
-    apiRootVCCA
-      .get(BASE_API_URL_VCCA + '/VccaDNBHDCHoSo?sId=' + sId, xmls, {
-        headers: {
-          SOAPAction: 'http://tempuri.org/VccaDNBHDCHoSo',
-          'Content-Type': 'text/xml; charset=utf-8',
-        },
-      })
-      .then(response => {
-        try {
-          const hoSoData = xmlStringToList(response.data);
-          console.log("[v0] Company HoSo fetched:", hoSoData);
-          resolve(hoSoData);
-        } catch (parseError) {
-          console.error("[v0] Error parsing company HoSo:", parseError);
-          reject(parseError);
-        }
-      })
-      .catch(error => {
-        console.error("[v0] Error fetching company HoSo:", error);
-        reject(error);
-      });
-  });
+export const getCompanyHoSo = (id) =>
+  withFallback("hoso:" + id, () => service.getCompanyHoSo(id), snap("hoso", id));
 
-/**
- * Fetch company agency/branch information (Trụ sở chính/Chi nhánh/VP đại diện) from VCCA SOAP API
- * @param {string} sId - Company ID
- * @returns {Promise<Array>} Array of agency/branch items
- */
-export const getCompanyAgency = (sId) =>
-  new Promise((resolve, reject) => {
-    let xmls = `<?xml version="1.0" encoding="utf-8"?>
-    <soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-    <soap:Body>
-    <VccaDNBHDCChinhanh xmlns="http://tempuri.org/">
-        <sId>${sId}</sId>
-    </VccaDNBHDCChinhanh>
-    </soap:Body>
-    </soap:Envelope>`;
-    apiRootVCCA
-      .get(BASE_API_URL_VCCA + '/VccaDNBHDCChinhanh?sId=' + sId, xmls, {
-        headers: {
-          SOAPAction: 'http://tempuri.org/VccaDNBHDCChinhanh',
-          'Content-Type': 'text/xml; charset=utf-8',
-        },
-      })
-      .then(response => {
-        try {
-          const agencyData = xmlStringToList(response.data);
-          console.log("[v0] Company Agency fetched:", agencyData);
-          resolve(agencyData);
-        } catch (parseError) {
-          console.error("[v0] Error parsing company Agency:", parseError);
-          reject(parseError);
-        }
-      })
-      .catch(error => {
-        console.error("[v0] Error fetching company Agency:", error);
-        reject(error);
-      });
-  });
+export const getCompanyAgency = (id) =>
+  withFallback("agency:" + id, () => service.getCompanyAgency(id), snap("agency", id));
 
-/**
- * Fetch company owner information (Chủ sở hữu) from VCCA SOAP API
- * @param {string} sId - Company ID
- * @returns {Promise<Array>} Array of owner items
- */
-export const getCompanyOwner = (sId) =>
-  new Promise((resolve, reject) => {
-    let xmls = `<?xml version="1.0" encoding="utf-8"?>
-    <soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-    <soap:Body>
-    <VccaDNBHDCChusohuu xmlns="http://tempuri.org/">
-        <sId>${sId}</sId>
-    </VccaDNBHDCChusohuu>
-    </soap:Body>
-    </soap:Envelope>`;
-    apiRootVCCA
-      .get(BASE_API_URL_VCCA + '/VccaDNBHDCChusohuu?sId=' + sId, xmls, {
-        headers: {
-          SOAPAction: 'http://tempuri.org/VccaDNBHDCChusohuu',
-          'Content-Type': 'text/xml; charset=utf-8',
-        },
-      })
-      .then(response => {
-        try {
-          const ownerData = xmlStringToList(response.data);
-          console.log("[v0] Company Owner fetched:", ownerData);
-          resolve(ownerData);
-        } catch (parseError) {
-          console.error("[v0] Error parsing company Owner:", parseError);
-          reject(parseError);
-        }
-      })
-      .catch(error => {
-        console.error("[v0] Error fetching company Owner:", error);
-        reject(error);
-      });
-  });
+export const getCompanyRepresentative = (id) =>
+  withFallback(
+    "representative:" + id,
+    () => service.getCompanyRepresentative(id),
+    snap("representatives", id)
+  );
 
-/**
- * Fetch company complaints (Khiếu nại) from VCCA SOAP API
- * @param {string} sId - Company ID
- * @returns {Promise<Array>} Array of complaint items
- */
-export const getCompanyComplaints = (sId) =>
-  new Promise((resolve, reject) => {
-    let xmls = `<?xml version="1.0" encoding="utf-8"?>
-    <soap:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-    <soap:Body>
-    <VccaDNBHDCKhieuNai xmlns="http://tempuri.org/">
-        <sId>${sId}</sId>
-    </VccaDNBHDCKhieuNai>
-    </soap:Body>
-    </soap:Envelope>`;
-    apiRootVCCA
-      .get(BASE_API_URL_VCCA + '/VccaDNBHDCKhieuNai?sId=' + sId, xmls, {
-        headers: {
-          SOAPAction: 'http://tempuri.org/VccaDNBHDCKhieuNai',
-          'Content-Type': 'text/xml; charset=utf-8',
-        },
-      })
-      .then(response => {
-        try {
-          const complaintData = xmlStringToList(response.data);
-          console.log("[v0] Company Complaints fetched:", complaintData);
-          resolve(complaintData);
-        } catch (parseError) {
-          console.error("[v0] Error parsing company Complaints:", parseError);
-          reject(parseError);
-        }
-      })
-      .catch(error => {
-        console.error("[v0] Error fetching company Complaints:", error);
-        reject(error);
-      });
-  });
+export const getCompanyOwner = (id) =>
+  withFallback("owner:" + id, () => service.getCompanyOwner(id), snap("owners", id));
 
-/**
- * Submit a complaint (Khiếu nại) about a company
- * @param {string} companyId - Company ID being complained about
- * @param {string} name - Complainer's name
- * @param {string} email - Complainer's email
- * @param {string} content - Complaint content/description
- * @returns {Promise} Response from API
- */
-export const submitComplaint = (companyId, name, email, content) =>
-  new Promise((resolve, reject) => {
-    let data = {
-      companyId,
-      name,
-      email,
-      content,
-    };
-    console.log("[v0] Submitting complaint:", data);
-    
-    apiRoot
-      .post('/complaints', data)
-      .then(response => {
-        console.log("[v0] Complaint submitted successfully:", response);
-        resolve(response);
-      })
-      .catch(error => {
-        console.error("[v0] Error submitting complaint:", error);
-        reject(error);
-      });
+// ---------------- Tin tức ----------------
+
+let newsList = null; // danh sách đang dùng (có thể là dữ liệu dự phòng)
+const newsDetailMemory = new Map();
+
+const rememberNewsDetail = async (id, detail) => {
+  newsDetailMemory.set(id, detail);
+  try {
+    const index = JSON.parse((await AsyncStorage.getItem(NEWS_DETAIL_INDEX_KEY)) || "[]").filter(
+      (x) => x !== id
+    );
+    index.push(id);
+    const removed = index.splice(0, Math.max(0, index.length - MAX_CACHED_NEWS_DETAILS));
+    await AsyncStorage.multiSet([
+      [NEWS_DETAIL_INDEX_KEY, JSON.stringify(index)],
+      [CACHE_PREFIX + "newsDetail:" + id, JSON.stringify({ savedAt: Date.now(), data: detail })],
+    ]);
+    if (removed.length) {
+      await AsyncStorage.multiRemove(removed.map((x) => CACHE_PREFIX + "newsDetail:" + x));
+    }
+  } catch (e) {
+    console.log("rememberNewsDetail error", e);
+  }
+};
+
+// Chi tiết tin chỉ lấy từ bộ nhớ/dự phòng, không gọi mạng
+const offlineNewsDetail = async (id) => {
+  if (newsDetailMemory.has(id)) return newsDetailMemory.get(id);
+  return offlineValue("newsDetail:" + id, snap("newsDetails", id));
+};
+
+export const getNewsDetail = async (id) => {
+  if (newsDetailMemory.has(id)) return newsDetailMemory.get(id);
+  try {
+    const detail = await service.getNewsDetail(id);
+    rememberNewsDetail(id, detail);
+    return detail;
+  } catch (error) {
+    const fallback = await offlineNewsDetail(id);
+    if (fallback) return fallback;
+    throw error;
+  }
+};
+
+const runLimited = async (items, limit, worker) => {
+  const results = new Array(items.length);
+  let next = 0;
+  const run = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await worker(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return results;
+};
+
+// API trả toàn bộ tin trong một lần gọi nên chia trang phía app.
+// Khi trực tuyến, mỗi trang lấy thêm chi tiết từng tin để có ngày đăng và tóm
+// tắt giống web. Khi đang dùng dữ liệu dự phòng thì không gọi mạng thêm.
+export const fetchNewsPage = async (page = 1, { refresh = false } = {}) => {
+  if (!newsList || refresh || page === 1) {
+    newsList = await withFallback("newsList", service.getNewsList, SNAPSHOT.news);
+  }
+  const offlineDate = getOfflineDate(newsList);
+  const start = (page - 1) * NEWS_PAGE_SIZE;
+  const pageItems = newsList.slice(start, start + NEWS_PAGE_SIZE);
+  const items = await runLimited(pageItems, 5, async (item) => {
+    try {
+      const detail = offlineDate ? await offlineNewsDetail(item.id) : await getNewsDetail(item.id);
+      return detail ? service.mergeNewsDetail(item, detail) : item;
+    } catch (e) {
+      return item;
+    }
   });
+  return {
+    items,
+    page,
+    hasMore: start + NEWS_PAGE_SIZE < newsList.length,
+    offlineDate,
+  };
+};
